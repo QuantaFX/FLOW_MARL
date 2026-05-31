@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>FLOW: Canvas Command Center</title>
+    <style>
+        body {
+            background-color: #0f172a;
+            color: #f8fafc;
+            font-family: 'Segoe UI', sans-serif;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { color: #38bdf8; margin: 15px 0 5px 0; }
+        .status { color: #ef4444; font-weight: bold; margin-bottom: 20px; }
+        .status.connected { color: #22c55e; }
+
+        /* The physical rendering space */
+        canvas {
+            background-color: #1e293b;
+            border-radius: 8px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.6);
+            border: 2px solid #334155;
+        }
+
+        .dashboard { margin-top: 15px; font-size: 18px; display: flex; gap: 30px; }
+        .metric-box { background: #334155; padding: 10px 20px; border-radius: 6px; }
+    </style>
+</head>
+<body>
+
+    <h1>FLOW: Tactical Overview</h1>
+    <div id="status" class="status">Awaiting Telemetry...</div>
+
+    <canvas id="cityCanvas" width="800" height="800"></canvas>
+
+    <div class="dashboard">
+        <button id="addNodeBtn" style="padding: 10px 20px; background: #38bdf8; color: #0f172a; border: none; font-weight: bold; border-radius: 6px; cursor: pointer;">+ ADD NODE</button>
+        <div class="metric-box">Grid Queue: <span id="queue">0</span></div>
+        <div class="metric-box">Render FPS: <span id="fps">0</span></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('cityCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('status');
+        const queueText = document.getElementById('queue');
+        const fpsText = document.getElementById('fps');
+
+        // Global state to hold the data coming from Python
+        let networkState = { lights: {}, queues: {} };
+        let totalQueue = 0;
+
+       // Canvas configurations
+        let gridSize = 4; // This will now change dynamically!
+        const spacing = 160;
+        let offsetX = 160;
+        let offsetY = 160;
+
+        // --- WEBSOCKET CONNECTION ---
+        const ws = new WebSocket('ws://localhost:8765');
+        ws.onopen = () => {
+            statusText.textContent = "LINK ESTABLISHED";
+            statusText.className = "status connected";
+        };
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            if (data.type === "state_update") {
+                // 1. Detect if the map expanded!
+                if (data.grid_size && data.grid_size !== gridSize) {
+                    gridSize = data.grid_size;
+
+                    // Auto-center the new larger map on the canvas
+                    offsetX = canvas.width / 2 - ((gridSize - 1) * spacing) / 2;
+                    offsetY = canvas.height / 2 - ((gridSize - 1) * spacing) / 2;
+                }
+
+                // 2. Update Lights and Queues
+                networkState.lights = data.lights;
+                networkState.queues = data.lane_queues;
+                networkState.cars = data.cars;
+
+                totalQueue = 0;
+                for (let q of Object.values(data.lane_queues)) totalQueue += q;
+                queueText.textContent = totalQueue;
+            }
+        };
+        // --- COMMANDS TO PYTHON ---
+        document.getElementById('addNodeBtn').addEventListener('click', () => {
+            if (ws.readyState === WebSocket.OPEN) {
+                // Flash the button so the user knows it clicked
+                document.getElementById('addNodeBtn').textContent = "REBUILDING...";
+                document.getElementById('addNodeBtn').style.background = "#eab308";
+
+                // Send the command to Python
+                ws.send(JSON.stringify({ command: "add_node" }));
+
+                // Reset button visual after 2 seconds
+                setTimeout(() => {
+                    document.getElementById('addNodeBtn').textContent = "+ ADD NODE";
+                    document.getElementById('addNodeBtn').style.background = "#38bdf8";
+                }, 2000);
+            }
+        });
+
+        // --- RENDERING ENGINE ---
+        let lastFrameTime = performance.now();
+        let frameCount = 0;
+
+        function drawRoads() {
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 40; // Width of the roads
+
+            // Draw horizontal roads
+            for (let y = 0; y < gridSize; y++) {
+                ctx.beginPath();
+                ctx.moveTo(offsetX - 100, offsetY + y * spacing);
+                ctx.lineTo(offsetX + (gridSize - 1) * spacing + 100, offsetY + y * spacing);
+                ctx.stroke();
+            }
+            // Draw vertical roads
+            for (let x = 0; x < gridSize; x++) {
+                ctx.beginPath();
+                ctx.moveTo(offsetX + x * spacing, offsetY - 100);
+                ctx.lineTo(offsetX + x * spacing, offsetY + (gridSize - 1) * spacing + 100);
+                ctx.stroke();
+            }
+        }
+
+        function drawIntersections() {
+            for (let x = 0; x < gridSize; x++) {
+                for (let y = 0; y < gridSize; y++) {
+                    const intId = `intersection_${x + 1}_${y + 1}`;
+                    const posX = offsetX + x * spacing;
+                    const posY = offsetY + y * spacing;
+
+                    // Draw the asphalt intersection block
+                    ctx.fillStyle = '#0f172a';
+                    ctx.fillRect(posX - 25, posY - 25, 50, 50);
+
+                    // Grab the current AI phase for this intersection
+                    const phase = networkState.lights[intId];
+
+                    if (phase !== undefined) {
+                        // Draw Green Light Phase indicator
+                        ctx.fillStyle = '#22c55e';
+                        ctx.shadowColor = '#22c55e';
+                        ctx.shadowBlur = 10;
+                        ctx.font = "bold 16px Arial";
+                        ctx.textAlign = "center";
+                        ctx.textBaseline = "middle";
+                        ctx.fillText(`P${phase}`, posX, posY);
+                        ctx.shadowBlur = 0; // reset
+                    } else {
+                        ctx.fillStyle = '#64748b';
+                        ctx.fillRect(posX - 5, posY - 5, 10, 10);
+                    }
+                }
+            }
+        }
+
+        function drawCars() {
+            if (!networkState.cars) return;
+
+            // Bright red boxes for the cars
+            ctx.fillStyle = '#ef4444';
+
+            for (const [laneId, distances] of Object.entries(networkState.cars)) {
+                // CityFlow lane formats look like "road_X_Y_Direction_LaneIndex"
+                const parts = laneId.split('_');
+                if (parts.length < 5) continue;
+
+                const startX = parseInt(parts[1]);
+                const startY = parseInt(parts[2]);
+                const dir = parseInt(parts[3]);
+                const laneIdx = parseInt(parts[4]);
+
+                // Find the base X/Y of the intersection this road starts from
+                let px = offsetX + (startX - 1) * spacing;
+                let py = offsetY + (startY - 1) * spacing;
+
+                let dx = 0, dy = 0;
+                let laneOffsetX = 0, laneOffsetY = 0;
+
+                // Offset the cars so they drive on the right side of the road
+                const offsetAmount = 5 + (laneIdx * 10);
+
+                if (dir === 0) { dx = 1; dy = 0; laneOffsetY = offsetAmount; }      // East
+                else if (dir === 1) { dx = 0; dy = 1; laneOffsetX = -offsetAmount; } // North (Canvas Down)
+                else if (dir === 2) { dx = -1; dy = 0; laneOffsetY = -offsetAmount; } // West
+                else if (dir === 3) { dx = 0; dy = -1; laneOffsetX = offsetAmount; }  // South (Canvas Up)
+
+                // Scale CityFlow physical distance (300 meters) to Canvas pixels (160 px)
+                const pixelPerMeter = spacing / 300;
+
+                for (let dist of distances) {
+                    // Calculate exact pixel coordinate
+                    const carX = px + (dx * (dist * pixelPerMeter)) + laneOffsetX;
+                    const carY = py + (dy * (dist * pixelPerMeter)) + laneOffsetY;
+
+                    // Draw the car (a 6x6 box)
+                    ctx.fillRect(carX - 3, carY - 3, 6, 6);
+                }
+            }
+        }
+
+
+        function renderLoop() {
+            // 1. Clear the screen every frame
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 2. Draw the physical environment
+            drawRoads();
+            drawIntersections();
+            drawCars();
+
+            // 3. Calculate FPS
+            const now = performance.now();
+            frameCount++;
+            if (now - lastFrameTime >= 1000) {
+                fpsText.textContent = frameCount;
+                frameCount = 0;
+                lastFrameTime = now;
+            }
+
+            // 4. Request the next frame from the browser
+            requestAnimationFrame(renderLoop);
+        }
+
+        // Start the engine
+        requestAnimationFrame(renderLoop);
+    </script>
+</body>
+</html>

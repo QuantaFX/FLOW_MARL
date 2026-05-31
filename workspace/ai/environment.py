@@ -101,3 +101,13 @@ class MultiAgentFlowEnv:
         rewards = {i_id: self.get_reward(i_id) for i_id in actions_dict.keys()}
 
         return next_states, rewards
+
+    def reset(self):
+        """Resets the CityFlow engine and returns the initial states for all agents."""
+        self.eng.reset()
+
+        # Loop through all intersections and bundle their starting states into a dictionary
+        return {
+            int_id: self.get_state(int_id)
+            for int_id in self.intersection_movements.keys()
+        }

@@ -4,8 +4,8 @@ import torch.optim as optim
 import numpy as np
 import random
 from collections import deque
-from environment import MultiAgentFlowEnv
-from agent import FlowPressureAgent
+from ai.environment import MultiAgentFlowEnv
+from ai.agent import FlowPressureAgent
 
 # ==========================================
 # 1. Hyperparameters
@@ -144,5 +144,5 @@ print("Training complete! Exporting model for C++ Backend...")
 # Script the model using TorchScript
 scripted_agent = torch.jit.script(policy_net)
 # Save it as a .pt file in the workspace
-scripted_agent.save("/workspace/flow_agent.pt")
-print("Saved as /workspace/flow_agent.pt")
+scripted_agent.save("/workspace/models/flow_agent.pt")
+print("Saved as /workspace/models/flow_agent.pt")
