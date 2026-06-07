@@ -1,0 +1,7 @@
+# Thin runtime image: places the workspace at /workspace so config.json's
+# absolute "dir": "/workspace/scenarios/" resolves without a bind mount.
+# Build: docker build -f Dockerfile.run -t my-cityflow-ai:run .
+FROM my-cityflow-ai
+COPY workspace /workspace
+WORKDIR /workspace
+CMD ["python3", "server.py"]

@@ -1,0 +1,13 @@
+.git
+build/
+build-docker/
+local/
+data/
+**/__pycache__/
+*.pyc
+.DS_Store
+.vs/
+.vscode/
+.idea/
+frontend/replay/
+workspace/outputs/*.png

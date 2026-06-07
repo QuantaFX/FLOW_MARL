@@ -10,7 +10,7 @@ from map_engine.map_builder import generate_grid_files
 print("Initializing System...")
 env = MultiAgentFlowEnv(
     config_path="scenarios/config.json",
-    roadnet_path="scenarios/roadnet_4X4.json"
+    roadnet_path="scenarios/roadnet_5X5.json"
 )
 intersection_ids = list(env.intersection_movements.keys())
 current_states = env.reset()
@@ -22,7 +22,7 @@ agent.eval()
 # Flag to pause the engine while we rebuild the map
 is_rebuilding = False
 
-current_grid_size = 4
+current_grid_size = 5
 
 async def send_telemetry(websocket):
     """The Producer: Runs the simulation and sends data to the UI."""

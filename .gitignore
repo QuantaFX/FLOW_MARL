@@ -11,3 +11,6 @@ CMakeSettings.json
 cmake-build-*
 
 frontend/replay/*
+
+.claude/
+*.marl
