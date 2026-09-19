@@ -1,0 +1,16 @@
+﻿2026-09-11 23:56:06 === watchdog started (pid 3036) ===
+2026-09-12 15:31:41 Docker daemon down - starting Docker Desktop
+2026-09-12 15:32:04 Docker daemon is up
+2026-09-12 15:37:05 No training container for 10 min at ep 289 - restarting
+2026-09-12 15:37:05 Restarting training (TRAIN_RESUME=1)
+2026-09-12 15:37:17 Training container flow_train is running
+2026-09-13 20:50:29 === watchdog started (pid 23024) ===
+2026-09-14 00:10:40 Docker daemon down - starting Docker Desktop
+2026-09-14 00:11:07 Docker daemon is up
+2026-09-14 00:16:08 No training container for 10 min at ep 360 - restarting
+2026-09-14 00:16:08 Restarting training (TRAIN_RESUME=1)
+2026-09-14 00:16:21 Training container flow_train is running
+2026-09-14 00:51:25 Docker daemon down - starting Docker Desktop
+2026-09-16 21:42:54 === watchdog started (pid 32832) ===
+2026-09-17 04:03:11 Training complete (ep 500). Watchdog exiting.
+2026-09-17 04:03:11 === watchdog exited ===

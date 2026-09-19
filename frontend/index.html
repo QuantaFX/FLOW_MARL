@@ -1,166 +1,806 @@
 <!DOCTYPE html>
-<html>
-
+<html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <title>Simulator</title>
-    <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/css/bootstrap.min.css" integrity="sha384-MCw98/SFnGE8fJT3GXwEOngsV7Zt27NXFoaoApmYm81iuXoPkFOJwJ8ERdknLPMO" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.5.0/css/all.css" integrity="sha384-B4dIYHKNBt8Bc12p+WXckhzcICo0wtJAoU8YZTY5qE0Id1GSseTk6S+L3BlXeVIU" crossorigin="anonymous">
-    <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="spinner.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/4.8.2/pixi.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/pixi-viewport@4.2.3/dist/viewport.min.js"></script>
-    <link rel="stylesheet" href="http://cdn.jsdelivr.net/chartist.js/latest/chartist.min.css">
-    <script src="http://cdn.jsdelivr.net/chartist.js/latest/chartist.min.js"></script>
-    <script src="Point.js"></script>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FLOW · Traffic Command Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg:        #070a0f;
+    --panel:     #0c111a;
+    --panel-2:   #0f1623;
+    --line:      #1b2738;
+    --line-soft: #141d2b;
+    --txt:       #e7eef8;
+    --muted:     #7e8da4;
+    --muted-dim: #54637a;
+    --accent:    #22d3ee;  
+    --go:        #34d399;  
+    --warn:      #fbbf24;  
+    --stop:      #fb5b6b;  
+    --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --disp: 'Chakra Petch', var(--mono);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--txt);
+    font-family: var(--mono);
+    font-size: 13px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: "";
+    position: fixed; inset: 0; pointer-events: none; z-index: 50;
+    background:
+      radial-gradient(120% 120% at 70% 0%, transparent 55%, rgba(0,0,0,0.55) 100%),
+      repeating-linear-gradient(0deg, rgba(255,255,255,0.014) 0 1px, transparent 1px 3px);
+  }
+
+  .app {
+    display: grid;
+    grid-template-rows: 56px 1fr;
+    grid-template-columns: 320px 1fr;
+    grid-template-areas: "head head" "side main";
+    height: 100vh; height: 100dvh;
+  }
+
+  header {
+    grid-area: head;
+    display: flex; align-items: center; gap: 18px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand .mark {
+    font-family: var(--disp); font-weight: 700; letter-spacing: 2px;
+    font-size: 19px; color: var(--txt);
+  }
+  .brand .mark b { color: var(--accent); }
+  .brand .sub {
+    font-size: 10.5px; letter-spacing: 1.5px; text-transform: uppercase;
+    color: var(--muted-dim);
+  }
+  .head-spacer { flex: 1; }
+  .clock { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    font-size: 11px; letter-spacing: 0.5px; text-transform: uppercase;
+    color: var(--muted);
+    transition: color .2s, border-color .2s, background .2s;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-dim); }
+  .pill.live      { color: var(--go);   border-color: rgba(52,211,153,.4);  background: rgba(52,211,153,.07); }
+  .pill.live .dot { background: var(--go); box-shadow: 0 0 0 0 rgba(52,211,153,.6); animation: ping 1.6s infinite; }
+  .pill.connecting      { color: var(--warn); border-color: rgba(251,191,36,.4); }
+  .pill.connecting .dot { background: var(--warn); animation: blink 1s steps(2) infinite; }
+  .pill.down      { color: var(--stop); border-color: rgba(251,91,107,.4); background: rgba(251,91,107,.07); }
+  .pill.down .dot { background: var(--stop); }
+  @keyframes ping  { 0%{box-shadow:0 0 0 0 rgba(52,211,153,.5)} 70%{box-shadow:0 0 0 6px rgba(52,211,153,0)} 100%{box-shadow:0 0 0 0 rgba(52,211,153,0)} }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  aside {
+    grid-area: side;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+    overflow-y: auto;
+    padding: 16px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  aside::-webkit-scrollbar { width: 8px; }
+  aside::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+
+  .section-label {
+    font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
+    color: var(--muted-dim); margin: 0 0 10px 2px;
+  }
+
+  .controls { display: flex; flex-direction: column; gap: 8px; }
+  .btn {
+    font-family: var(--mono); font-size: 12px; font-weight: 500;
+    letter-spacing: 0.5px;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--txt);
+    transition: transform .06s, border-color .2s, background .2s, color .2s;
+    user-select: none;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn:active { transform: translateY(1px) scale(.99); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn.primary {
+    background: linear-gradient(180deg, rgba(34,211,238,.16), rgba(34,211,238,.06));
+    border-color: rgba(34,211,238,.45); color: var(--accent);
+  }
+  .btn.primary:hover { background: rgba(34,211,238,.22); }
+  .btn.busy { color: var(--warn); border-color: rgba(251,191,36,.5); background: rgba(251,191,36,.08); cursor: progress; }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .btn.icon { padding: 9px 0; font-size: 14px; }
+
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi {
+    background: var(--panel-2); border: 1px solid var(--line-soft);
+    border-radius: 8px; padding: 11px 12px;
+  }
+  .kpi .v {
+    font-family: var(--disp); font-weight: 700; font-size: 22px;
+    color: var(--txt); font-variant-numeric: tabular-nums; line-height: 1;
+  }
+  .kpi .v.accent { color: var(--accent); }
+  .kpi .v.stop   { color: var(--stop); }
+  .kpi .k {
+    margin-top: 6px; font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .spark-wrap { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 8px; padding: 12px; }
+  .spark-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .spark-head .t { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+  .spark-head .n { font-family: var(--disp); font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  #spark { width: 100%; height: 54px; display: block; }
+
+  .legend { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 8px; padding: 12px; }
+  .legend-row { display: flex; align-items: center; gap: 9px; margin: 7px 0; font-size: 11.5px; color: var(--muted); }
+  .legend-row .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  .grad-bar { height: 9px; border-radius: 5px; margin: 4px 0 6px;
+    background: linear-gradient(90deg, #1d3a4a, var(--go), var(--warn), var(--stop)); }
+  .grad-scale { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted-dim); }
+
+  main { grid-area: main; position: relative; background:
+      radial-gradient(80% 80% at 50% 40%, #0a1019 0%, var(--bg) 100%); overflow: hidden; }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  #scene.dragging { cursor: grabbing; }
+
+  .hint {
+    position: absolute; left: 16px; bottom: 14px; z-index: 6;
+    font-size: 10.5px; color: var(--muted-dim); letter-spacing: .5px;
+    display: flex; gap: 14px; pointer-events: none;
+  }
+  .hint kbd {
+    font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 4px; padding: 1px 6px; color: var(--muted); margin-right: 4px;
+  }
+
+  #inspector {
+    position: absolute; z-index: 8; pointer-events: none;
+    min-width: 190px; padding: 11px 12px;
+    background: rgba(10,15,24,.94); border: 1px solid var(--accent);
+    border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.6);
+    opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s;
+  }
+  #inspector.show { opacity: 1; transform: translateY(0); }
+  #inspector .id { font-family: var(--disp); font-weight: 700; color: var(--accent); font-size: 13px; margin-bottom: 8px; word-break: break-all; }
+  #inspector .ln { display: flex; justify-content: space-between; gap: 16px; font-size: 11.5px; margin: 4px 0; color: var(--muted); }
+  #inspector .ln b { color: var(--txt); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  .overlay {
+    position: absolute; inset: 0; z-index: 9;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: rgba(7,10,15,.78); backdrop-filter: blur(2px);
+    text-align: center; padding: 24px;
+  }
+  .overlay[hidden] { display: none; }
+  .overlay .ring { width: 48px; height: 48px; border-radius: 50%;
+    border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .overlay h2 { font-family: var(--disp); font-weight: 600; margin: 0; font-size: 17px; letter-spacing: .5px; }
+  .overlay p { margin: 0; color: var(--muted); max-width: 360px; line-height: 1.55; }
+  .overlay code { color: var(--accent); background: var(--panel-2); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); }
+  .overlay .x { font-size: 34px; color: var(--stop); }
+
+  #toasts { position: absolute; top: 14px; right: 14px; z-index: 12; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    padding: 10px 14px; border-radius: 8px; font-size: 12px;
+    background: rgba(12,17,26,.96); border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    box-shadow: 0 10px 30px rgba(0,0,0,.5);
+    animation: toastIn .25s ease both; max-width: 280px;
+  }
+  .toast.go   { border-left-color: var(--go); }
+  .toast.warn { border-left-color: var(--warn); }
+  .toast.stop { border-left-color: var(--stop); }
+  @keyframes toastIn { from { opacity: 0; transform: translateX(12px); } }
+
+  @media (max-width: 820px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 56px auto 1fr; grid-template-areas: "head" "side" "main"; }
+    aside { flex-direction: row; flex-wrap: wrap; max-height: 38vh; }
+    aside > * { flex: 1 1 240px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
 </head>
+<body>
+<div class="app">
 
-
-
-<body class="noselect">
-<div class="container-fluid w-100 h-100 pt-0 pb-0">
-    <div class="row h-100">
-        <div class="col-2 pt-4 shadow-lg mr-0 status-panel bg-light ">
-            <!-- <i class="fas fa-car h2"></i> -->
-            <h2 class="pb-3 border-bottom">CityFlow</h2>
-            <table class="table table-borderless table-hover border-bottom">
-                <tbody>
-                <tr>
-                    <th scope="row" class="pl-0">Number of vehicles</th>
-                    <td class="text-right" id="car-num">0</td>
-                </tr>
-                <tr class="d-none">
-                    <th scope="row" class="pl-0">Total number of simulation step</th>
-                    <td class="text-right" id="total-step-num">0</td>
-                </tr>
-                <tr>
-                    <th scope="row" class="pl-0">Current step</th>
-                    <td class="text-right" id="current-step-num">0</td>
-                </tr>
-                <tr class="d-none">
-                    <th scope="row" class="pl-0">Current simulation progress</th>
-                    <td class="text-right" id="progress-percentage">0</td>
-                </tr>
-                <tr class="d-none" id="speed-tr">
-                    <th scope="row" class="pl-0">Average speed on lanes</th>
-                    <td class="text-right" id="speed">0</td>
-                </tr>
-                <tr>
-                    <th scope="row" class="pl-0">Selected</th>
-                    <td class="text-right" id="selected-entity"></td>
-                </tr>
-                </tbody>
-            </table>
-            <div id="file-upload" class="border-dark">
-                <div class="custom-file mb-3">
-                    <input class="custom-file-input" type="file" id="roadnet-file">
-                    <label class="custom-file-label" for="roadnet-file" id="roadnet-label">Roadnet File</label>
-                </div>
-                <div class="custom-file mb-3">
-                    <input class="custom-file-input" type="file" id="replay-file">
-                    <label class="custom-file-label" for="replay-file" id="replay-label">Replay File</label>
-                </div>
-                <div class="custom-file">
-                    <input class="custom-file-input" type="file" id="chart-file">
-                    <label class="custom-file-label" for="replay-file" id="chart-label">Chart File (Optional)</label>
-                </div>
-                <div class="row m-3 align-items-center">
-                    <div class="col-6">
-                        <div class="custom-control custom-checkbox">
-                            <input class="custom-control-input" type="checkbox" id="debug-mode" />
-                            <label class="custom-control-label" for="debug-mode">
-                                Debug*
-                            </label>
-                        </div>
-                    </div>
-                    <div class="col-6 text-center p-0">
-                        <button class="btn btn-outline-secondary" id="start-btn">Start</button>
-                    </div>
-                </div>
-            </div>
-            <div id="control-box " class="border-bottom">
-                <h5 class="mt-4">Control Box</h5>
-                <table class="table table-borderless table-hover mb-0">
-                    <tbody>
-                    <tr style="line-height: 10px; height: 10px;">
-                        <th scope="row" class="pl-0" id="stats-name">Replay Speed</th>
-                        <td class="text-right" id="replay-speed">0</td>
-                    </tr>
-                    </tbody>
-                </table>
-                <div class="row no-gutters">
-                    <div class="col-1 text-center">
-                        <span class="fas fa-minus" id="slow-btn" style="cursor: pointer"></span>
-                    </div>
-                    <div class="col-10">
-                        <input type="range" class="custom-range" id="replay-control">
-                    </div>
-                    <div class="col-1 text-center">
-                        <span class="fas fa-plus" id="fast-btn" style="cursor: pointer"></span>
-                    </div>
-                </div>
-                <div class="row m-3">
-                    <div class="col-12 text-center">
-                        <button class="btn btn-outline-secondary w-100" id="pause">Pause</button>
-                    </div>
-                </div>
-
-            </div>
-
-            <h5 class="mt-4">Info Box</h5>
-            <div id="info" class="alert alert-light border">
-            </div>
-        </div>
-        <div class="col-10 h-100 d-flex flex-column p-0" >
-            <div id="simulator-canvas" class="flex-grow-1 h-100">
-                <div id="spinner" class="spinner d-none">
-                    <div class="rect1"></div>
-                    <div class="rect2"></div>
-                    <div class="rect3"></div>
-                    <div class="rect4"></div>
-                    <div class="rect5"></div>
-                </div>
-                <div id="guide" class="ml-auto mr-auto mt-5 alert alert-secondary  w-50">
-                    <h5>How to use this player</h5>
-                    <hr />
-                    <ul>
-                        <li>Click <b>Roadnet File</b> to upload the roadnet log file(*.json)</li>
-                        <li>Click <b>Replay File</b> to upload the replay file(*.txt)</li>
-                        <li>(Optional) Click <b>Chart File</b> to upload the chart log file</li>
-                        <li>Press the <b>Start</b> button to start replaying the simulation!</li>
-                        <li>To restart, just press <b>Start</b> again</li>
-                        <li>(*) The <b>debug</b> option enables displaying the ID of vehicles, roads and intersections during a mouse hover.
-                            <b>This will cause a slower replaying</b>, so we suggest using it only for debugging purposes.</li>
-                    </ul>
-                    <h5>Navigation Keys</h5>
-                    <hr />
-                    <ul class="list-group">
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            Pause
-                            <span class="badge badge-secondary">P</span>
-                        </li>
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            Step Forward
-                            <span class="badge badge-secondary">]</span>
-                        </li>
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            Step Backward
-                            <span class="badge badge-secondary">[</span>
-                        </li>
-                    </ul>
-
-                </div>
-            </div>
-            <div id="chart-container" class="h-25 m-0 border-top pt-2 pl-4 d-none" >
-                <div id="chart-title">Real-time Chart</div>
-                <div id="chart" class="ct-chart"></div>
-            </div>
-        </div>
+  <header>
+    <div class="brand">
+      <span class="mark">FL<b>O</b>W</span>
+      <span class="sub">Adaptive Signal Control</span>
     </div>
+    <div class="head-spacer"></div>
+    <span class="clock" id="clock">--:--:--</span>
+    <span class="pill connecting" id="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
+  </header>
+
+  <aside>
+    <div class="controls-block">
+      <p class="section-label">Mission Control</p>
+      <div class="controls">
+        <button class="btn primary" id="addNodeBtn">＋ Expand Grid</button>
+        <div class="btn-row">
+          <button class="btn icon" id="zoomOut" title="Zoom out">－</button>
+          <button class="btn icon" id="recenter" title="Recenter view">⊕</button>
+          <button class="btn icon" id="zoomIn" title="Zoom in">＋</button>
+        </div>
+        <button class="btn" id="freezeBtn">⏸ Freeze View</button>
+      </div>
+    </div>
+
+    <div>
+      <p class="section-label">Network Telemetry</p>
+      <div class="kpis">
+        <div class="kpi"><div class="v accent" id="kGrid">—</div><div class="k">Map Topology</div></div>
+        <div class="kpi"><div class="v" id="kInt">—</div><div class="k">Signals</div></div>
+        <div class="kpi"><div class="v" id="kCars">—</div><div class="k">Vehicles</div></div>
+        <div class="kpi"><div class="v stop" id="kQueue">—</div><div class="k">Total Queue</div></div>
+        <div class="kpi"><div class="v" id="kAvg">—</div><div class="k">Avg Q / Lane</div></div>
+        <div class="kpi"><div class="v" id="kFps">—</div><div class="k">Render FPS</div></div>
+      </div>
+    </div>
+
+    <div class="spark-wrap">
+      <div class="spark-head">
+        <span class="t">Total Queue · 60s</span>
+        <span class="n" id="sparkNow">0</span>
+      </div>
+      <canvas id="spark"></canvas>
+    </div>
+
+    <div class="legend">
+      <p class="section-label" style="margin-bottom:8px">Signal Phase</p>
+      <div class="legend-row"><span class="sw" style="background:var(--go)"></span> Active intersection · phase Pn</div>
+      <div class="legend-row"><span class="sw" style="background:var(--stop)"></span> Vehicle</div>
+      <p class="section-label" style="margin:14px 0 6px">Lane Congestion</p>
+      <div class="grad-bar"></div>
+      <div class="grad-scale"><span>clear</span><span>busy</span><span>jammed</span></div>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="scene"></canvas>
+
+    <div id="inspector">
+      <div class="id" id="insId">intersection</div>
+      <div class="ln">Active phase <b id="insPhase">—</b></div>
+      <div class="ln">Outflow queue <b id="insQueue">—</b></div>
+      <div class="ln">Tracked Lanes <b id="insLanes">—</b></div>
+    </div>
+
+    <div class="hint">
+      <span><kbd>scroll</kbd>zoom</span>
+      <span><kbd>drag</kbd>pan</span>
+      <span><kbd>hover</kbd>inspect signal</span>
+    </div>
+
+    <div id="toasts"></div>
+
+    <div class="overlay" id="overlay">
+      <div class="ring" id="ovRing"></div>
+      <div class="x" id="ovX" hidden>⚠</div>
+      <h2 id="ovTitle">Linking to engine…</h2>
+      <p id="ovMsg">Connecting to the CityFlow simulation at <code>ws://localhost:8765</code>.</p>
+    </div>
+  </main>
+
 </div>
 
+<script>
+"use strict";
 
-<script src="script.js"></script>
+const WS_URL = "ws://localhost:8765";
+const MAX_Q = 12;        
+
+// ---- DOM ----
+const $ = id => document.getElementById(id);
+const scene = $("scene"), ictx = scene.getContext("2d");
+const sparkC = $("spark"), sctx = sparkC.getContext("2d");
+const statusPill = $("status"), statusText = $("statusText");
+const overlay = $("overlay"), ovTitle = $("ovTitle"), ovMsg = $("ovMsg"), ovRing = $("ovRing"), ovX = $("ovX");
+const insp = $("inspector");
+
+// ---- Dynamic Spatial Structures ----
+let intersections = {}; 
+let lanes = {};         
+let mapBounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+
+let gridSize = 5;
+let lights = {}, queues = {};
+let prevCars = {}, targetCars = {};   
+let lastMsgAt = 0, msgInterval = 500; 
+let totalQueue = 0, vehicleCount = 0;
+let frozen = false;
+let ws = null, reconnectTimer = null;
+
+// view transformation trackers
+const view = { z: 1, panX: 0, panY: 0 };
+let dragging = false, dragStart = null;
+let mouse = { x: -1, y: -1, over: false };
+let fit = { scale: 1 };
+
+// queue history for sparkline
+const HIST = 120; 
+const qHist = new Array(HIST).fill(0);
+
+// FPS trackers
+let frames = 0, fpsAt = performance.now(), fps = 0;
+
+function updateBounds(x, y) {
+  if (x < mapBounds.minX) mapBounds.minX = x;
+  if (x > mapBounds.maxX) mapBounds.maxX = x;
+  if (y < mapBounds.minY) mapBounds.minY = y;
+  if (y > mapBounds.maxY) mapBounds.maxY = y;
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function heat(q) {
+  const t = Math.max(0, Math.min(1, q / MAX_Q));
+  const stops = [
+    [20, 31, 46],   
+    [52, 211, 153], 
+    [251, 191, 36], 
+    [251, 91, 107], 
+  ];
+  const seg = t * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(seg));
+  const f = seg - i;
+  const c = stops[i].map((v, k) => Math.round(lerp(v, stops[i + 1][k], f)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// ---------- websocket connection layer ----------
+function setStatus(state, text) {
+  statusPill.className = "pill " + state;
+  statusText.textContent = text;
+}
+function showOverlay(kind, title, msgHtml) {
+  overlay.hidden = false;
+  ovRing.hidden = (kind === "error");
+  ovX.hidden = (kind !== "error");
+  ovTitle.textContent = title;
+  ovMsg.innerHTML = msgHtml;
+}
+function hideOverlay() { overlay.hidden = true; }
+
+function connect() {
+  clearTimeout(reconnectTimer);
+  setStatus("connecting", "Connecting");
+  showOverlay("loading", "Linking to engine…", `Connecting to the CityFlow simulation at <code>${WS_URL}</code>.`);
+  
+  try { ws = new WebSocket(WS_URL); }
+  catch (e) { scheduleReconnect(); return; }
+
+  ws.onopen = () => { setStatus("live", "Live"); };
+  ws.onmessage = (ev) => {
+    let d; try { d = JSON.parse(ev.data); } catch { return; }
+    
+    // Handle Map Geometry handshakes (Manhattan OSM layouts)
+    if (d.type === "map_init") {
+      intersections = d.intersections || {};
+      lanes = d.lanes || {};
+      
+      mapBounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      for (const id in intersections) {
+        updateBounds(intersections[id].x, intersections[id].y);
+      }
+      return;
+    }
+
+    if (d.type !== "state_update") return;
+    hideOverlay();
+    const now = performance.now();
+    if (lastMsgAt) msgInterval = lerp(msgInterval, Math.min(2000, now - lastMsgAt), 0.3);
+    lastMsgAt = now;
+
+    if (d.grid_size) gridSize = d.grid_size;
+    lights = d.lights || {};
+    queues = d.lane_queues || {};
+
+    if (Object.keys(intersections).length === 0) {
+      fallbackGridInit(gridSize);
+    }
+
+    if (!frozen) {
+      prevCars = sampleCars(1); 
+      targetCars = d.cars || {};
+    }
+
+    totalQueue = 0; for (const v of Object.values(queues)) totalQueue += v;
+    vehicleCount = 0; for (const a of Object.values(targetCars)) vehicleCount += a.length;
+
+    qHist.push(totalQueue); if (qHist.length > HIST) qHist.shift();
+  };
+  ws.onclose = () => { setStatus("down", "Disconnected"); scheduleReconnect(); };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+}
+
+function scheduleReconnect() {
+  showOverlay("error", "Engine offline",
+    `No response from <code>${WS_URL}</code>. Make sure your server container is active.<br><br>` +
+    `Retrying every 2s…`);
+  reconnectTimer = setTimeout(connect, 2000);
+}
+
+// Fallback algorithm to construct virtual grids if swapped off Manhattan
+function fallbackGridInit(gSize) {
+  intersections = {};
+  lanes = {};
+  const spacing = 200; 
+  for (let gx = 0; gx < gSize; gx++) {
+    for (let gy = 0; gy < gSize; gy++) {
+      const id = `intersection_${gx + 1}_${gy + 1}`;
+      intersections[id] = { x: gx * spacing, y: gy * spacing };
+    }
+  }
+  mapBounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  for (const id in intersections) {
+    updateBounds(intersections[id].x, intersections[id].y);
+  }
+}
+
+function sampleCars(alpha) {
+  const out = {};
+  for (const lane in targetCars) {
+    const tgt = targetCars[lane];
+    const prv = prevCars[lane];
+    out[lane] = tgt.map((d, i) => {
+      const p = prv && prv[i] !== undefined ? prv[i] : d;
+      return Math.abs(d - p) > 60 ? d : lerp(p, d, alpha);
+    });
+  }
+  return out;
+}
+
+// ---------- Bounding-Box Graph Transformations ----------
+function computeFit() {
+  const w = scene.clientWidth, h = scene.clientHeight;
+  const margin = 80;
+  if (mapBounds.minX === Infinity) {
+    fit.scale = 1;
+    return;
+  }
+  const mapW = mapBounds.maxX - mapBounds.minX || 1;
+  const mapH = mapBounds.maxY - mapBounds.minY || 1;
+  fit.scale = Math.min((w - margin * 2) / mapW, (h - margin * 2) / mapH);
+}
+
+const toScreen = (wx, wy) => {
+  if (mapBounds.minX === Infinity) return { x: wx, y: wy };
+  const cx = (mapBounds.minX + mapBounds.maxX) / 2;
+  const cy = (mapBounds.minY + mapBounds.maxY) / 2;
+  return {
+    x: (wx - cx) * fit.scale * view.z + scene.clientWidth / 2 + view.panX,
+    y: (wy - cy) * fit.scale * view.z + scene.clientHeight / 2 + view.panY
+  };
+};
+
+const toWorld = (sx, sy) => {
+  if (mapBounds.minX === Infinity) return { x: sx, y: sy };
+  const cx = (mapBounds.minX + mapBounds.maxX) / 2;
+  const cy = (mapBounds.minY + mapBounds.maxY) / 2;
+  return {
+    x: (sx - scene.clientWidth / 2 - view.panX) / (fit.scale * view.z) + cx,
+    y: (sy - scene.clientHeight / 2 - view.panY) / (fit.scale * view.z) + cy
+  };
+};
+
+// Calculates exact (x,y) coordinate coordinates along curved multi-point OSM polylines
+function getPointAlongPolyline(points, dist) {
+  if (!points || points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { x: points[0].x, y: points[0].y };
+  
+  let accumulated = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const segLen = Math.sqrt(dx * dx + dy * dy);
+    
+    if (accumulated + segLen >= dist) {
+      const ratio = segLen === 0 ? 0 : (dist - accumulated) / segLen;
+      return { x: p1.x + dx * ratio, y: p1.y + dy * ratio };
+    }
+    accumulated += segLen;
+  }
+  return { x: points[points.length - 1].x, y: points[points.length - 1].y };
+}
+
+// ---------- Core Canvas Graphic Pipes ----------
+function resize() {
+  for (const c of [scene]) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  sparkC.width = sparkC.clientWidth * dpr; sparkC.height = sparkC.clientHeight * dpr;
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function drawScene() {
+  const w = scene.clientWidth, h = scene.clientHeight;
+  ictx.clearRect(0, 0, w, h);
+  computeFit();
+
+  // 1) Render Map Skeleton Vector Lines (Dark base layout)
+  ictx.lineWidth = Math.max(1.5, 3 * fit.scale * view.z);
+  ictx.strokeStyle = "#111a24";
+  ictx.lineCap = "round";
+  ictx.lineJoin = "round";
+  for (const laneId in lanes) {
+    const laneData = lanes[laneId];
+    if (laneData && laneData.points && laneData.points.length > 1) {
+      ictx.beginPath();
+      laneData.points.forEach((pt, idx) => {
+        const s = toScreen(pt.x, pt.y);
+        idx === 0 ? ictx.moveTo(s.x, s.y) : ictx.lineTo(s.x, s.y);
+      });
+      ictx.stroke();
+    }
+  }
+
+  // 2) Render Active Congestion Overlays (Heatmap)
+  ictx.lineWidth = Math.max(2.5, 4 * fit.scale * view.z);
+  for (const laneId in queues) {
+    const q = queues[laneId];
+    if (q <= 0) continue; 
+    const laneData = lanes[laneId];
+    if (laneData && laneData.points && laneData.points.length > 1) {
+      ictx.beginPath();
+      laneData.points.forEach((pt, idx) => {
+        const s = toScreen(pt.x, pt.y);
+        idx === 0 ? ictx.moveTo(s.x, s.y) : ictx.lineTo(s.x, s.y);
+      });
+      ictx.strokeStyle = heat(q);
+      ictx.stroke();
+    }
+  }
+
+  // 3) Draw Vehicles via Polyline Interpolation
+  const alpha = frozen ? 1 : Math.min(1, (performance.now() - lastMsgAt) / Math.max(120, msgInterval));
+  const cars = sampleCars(alpha);
+  const carR = Math.max(2.0, 3.5 * fit.scale * view.z);
+  ictx.fillStyle = "#fb5b6b";
+  for (const laneId in cars) {
+    const laneData = lanes[laneId];
+    if (laneData && laneData.points) {
+      for (const dist of cars[laneId]) {
+        const coord = getPointAlongPolyline(laneData.points, dist);
+        const s = toScreen(coord.x, coord.y);
+        ictx.fillRect(s.x - carR, s.y - carR, carR * 2, carR * 2);
+      }
+    }
+  }
+
+  // 4) Draw Intersections nodes on top
+  const nodeR = Math.max(10, 12 * fit.scale * view.z);
+  for (const id in intersections) {
+    const node = intersections[id];
+    const phase = lights[id];
+    const s = toScreen(node.x, node.y);
+    const active = phase !== undefined;
+    
+    ictx.fillStyle = "#0a0f17";
+    ictx.strokeStyle = active ? "rgba(52,211,153,.9)" : "#27344a";
+    ictx.lineWidth = 1.5;
+    roundRect(s.x - nodeR, s.y - nodeR, nodeR * 2, nodeR * 2, nodeR * 0.35);
+    ictx.fill(); ictx.stroke();
+    
+    if (active) {
+      ictx.fillStyle = "#34d399";
+      ictx.font = `700 ${Math.max(9, nodeR * 0.95)}px 'Chakra Petch', monospace`;
+      ictx.textAlign = "center"; ictx.textBaseline = "middle";
+      ictx.fillText("P" + phase, s.x, s.y + 0.5);
+    }
+  }
+
+  if (mouse.over && !dragging) drawHover();
+}
+
+function roundRect(x, y, w, h, r) {
+  ictx.beginPath();
+  ictx.moveTo(x + r, y);
+  ictx.arcTo(x + w, y, x + w, y + h, r);
+  ictx.arcTo(x + w, y + h, x, y + h, r);
+  ictx.arcTo(x, y + h, x, y, r);
+  ictx.arcTo(x, y, x + w, y, r);
+  ictx.closePath();
+}
+
+// ---------- hover / inspector ----------
+let hovered = null;
+function findHover() {
+  if (!mouse.over) return null;
+  const wpt = toWorld(mouse.x, mouse.y);
+  let best = null, bestD = 1e9;
+  for (const id in intersections) {
+    const n = intersections[id];
+    const d = (n.x - wpt.x) ** 2 + (n.y - wpt.y) ** 2;
+    if (d < bestD) { bestD = d; best = id; }
+  }
+  const thresh = Math.pow(Math.max(25, 30 * fit.scale * view.z), 2);
+  return bestD < thresh ? best : null;
+}
+
+function drawHover() {
+  if (!hovered) return;
+  const node = intersections[hovered];
+  const s = toScreen(node.x, node.y);
+  const r = Math.max(14, 16 * fit.scale * view.z);
+  ictx.strokeStyle = "rgba(34,211,238,.9)";
+  ictx.lineWidth = 1.5;
+  ictx.beginPath(); ictx.arc(s.x, s.y, r, 0, Math.PI * 2); ictx.stroke();
+}
+
+function updateInspector() {
+  hovered = findHover();
+  if (!hovered) { insp.classList.remove("show"); return; }
+  const phase = lights[hovered];
+  
+  let q = 0, laneCount = 0;
+  for (const lane in queues) {
+    if (lane.includes(hovered)) { q += queues[lane]; laneCount++; }
+  }
+  
+  $("insId").textContent = hovered;
+  $("insPhase").textContent = phase !== undefined ? "P" + phase : "inactive";
+  $("insQueue").textContent = q + " veh";
+  $("insLanes").textContent = laneCount;
+  
+  const node = intersections[hovered];
+  const s = toScreen(node.x, node.y);
+  const pad = 18;
+  let left = s.x + pad, top = s.y + pad;
+  if (left + 200 > scene.clientWidth) left = s.x - 200;
+  if (top + 120 > scene.clientHeight) top = s.y - 120;
+  insp.style.left = left + "px"; insp.style.top = top + "px";
+  insp.classList.add("show");
+}
+
+// ---------- sparkline & stats processing ----------
+function drawSpark() {
+  const w = sparkC.clientWidth, h = sparkC.clientHeight;
+  sctx.clearRect(0, 0, w, h);
+  const max = Math.max(10, ...qHist);
+  sctx.beginPath();
+  qHist.forEach((v, i) => {
+    const x = (i / (HIST - 1)) * w;
+    const y = h - (v / max) * (h - 6) - 3;
+    i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
+  });
+  const grad = sctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(34,211,238,.35)");
+  grad.addColorStop(1, "rgba(34,211,238,0)");
+  sctx.lineTo(w, h); sctx.lineTo(0, h); sctx.closePath();
+  sctx.fillStyle = grad; sctx.fill();
+  
+  sctx.beginPath();
+  qHist.forEach((v, i) => {
+    const x = (i / (HIST - 1)) * w;
+    const y = h - (v / max) * (h - 6) - 3;
+    i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
+  });
+  sctx.strokeStyle = "#22d3ee"; sctx.lineWidth = 1.6; sctx.stroke();
+  $("sparkNow").textContent = totalQueue;
+}
+
+function updateKPIs() {
+  const intCount = Object.keys(intersections).length || 1;
+  $("kGrid").textContent = mapBounds.minX === Infinity ? "—" : "OSM Graph";
+  $("kInt").textContent = intCount;
+  $("kCars").textContent = vehicleCount;
+  $("kQueue").textContent = totalQueue;
+  const laneCount = Object.keys(queues).length || 1;
+  $("kAvg").textContent = (totalQueue / laneCount).toFixed(2);
+  $("kFps").textContent = fps;
+}
+
+function loop() {
+  drawScene();
+  drawSpark();
+  updateInspector();
+  updateKPIs();
+  frames++;
+  const now = performance.now();
+  if (now - fpsAt >= 1000) { fps = frames; frames = 0; fpsAt = now; }
+  requestAnimationFrame(loop);
+}
+
+function toast(msg, kind = "") {
+  const el = document.createElement("div");
+  el.className = "toast " + kind; el.textContent = msg;
+  $("toasts").appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .4s"; }, 3200);
+  setTimeout(() => el.remove(), 3700);
+}
+
+// ---------- viewport control events ----------
+const addBtn = $("addNodeBtn");
+addBtn.addEventListener("click", () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { toast("Engine offline — can't expand", "stop"); return; }
+  ws.send(JSON.stringify({ command: "add_node" }));
+  addBtn.classList.add("busy"); addBtn.disabled = true;
+  addBtn.textContent = "⏳ Rebuilding engine…";
+  toast(`Expanding grid structures...`, "warn");
+  setTimeout(() => {
+    addBtn.classList.remove("busy"); addBtn.disabled = false;
+    addBtn.textContent = "＋ Expand Grid";
+  }, 2600);
+});
+
+function zoomBy(factor, mx, my) {
+  const worldPt = toWorld(mx, my);
+  view.z = Math.max(0.05, Math.min(25, view.z * factor));
+  const screenPt = toScreen(worldPt.x, worldPt.y);
+  view.panX += mx - screenPt.x;
+  view.panY += my - screenPt.y;
+}
+
+$("zoomIn").addEventListener("click", () => zoomBy(1.2, scene.clientWidth / 2, scene.clientHeight / 2));
+$("zoomOut").addEventListener("click", () => zoomBy(1 / 1.2, scene.clientWidth / 2, scene.clientHeight / 2));
+$("recenter").addEventListener("click", () => { view.z = 1; view.panX = 0; view.panY = 0; toast("Viewport matrix reset"); });
+
+const freezeBtn = $("freezeBtn");
+freezeBtn.addEventListener("click", () => {
+  frozen = !frozen;
+  freezeBtn.textContent = frozen ? "▶ Resume View" : "⏸ Freeze View";
+  freezeBtn.style.color = frozen ? "var(--warn)" : "";
+  freezeBtn.style.borderColor = frozen ? "rgba(251,191,36,.5)" : "";
+});
+
+scene.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = scene.getBoundingClientRect();
+  zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+
+scene.addEventListener("mousedown", (e) => {
+  dragging = true; scene.classList.add("dragging");
+  dragStart = { x: e.clientX - view.panX, y: e.clientY - view.panY };
+});
+window.addEventListener("mouseup", () => { dragging = false; scene.classList.remove("dragging"); });
+scene.addEventListener("mousemove", (e) => {
+  const r = scene.getBoundingClientRect();
+  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.over = true;
+  if (dragging && dragStart) { view.panX = e.clientX - dragStart.x; view.panY = e.clientY - dragStart.y; }
+});
+scene.addEventListener("mouseleave", () => { mouse.over = false; insp.classList.remove("show"); });
+
+setInterval(() => {
+  const d = new Date();
+  $("clock").textContent = d.toTimeString().slice(0, 8);
+}, 1000);
+
+window.addEventListener("resize", resize);
+
+// ---------- Boot ----------
+resize();
+connect();
+requestAnimationFrame(loop);
+</script>
 </body>
-
 </html>

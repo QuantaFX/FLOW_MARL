@@ -1,0 +1,10 @@
+{
+  "interval": 1.0,
+  "seed": 0,
+  "dir": "/workspace/scenarios/manhattan/",
+  "roadnetFile": "manhattan.json",
+  "flowFile": "manhattan_11756.json",
+  "rlTrafficLight": true,
+  "saveReplay": false,
+  "infoLog": ""
+}

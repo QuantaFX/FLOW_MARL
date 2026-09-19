@@ -2,8 +2,8 @@
   "interval": 1.0,
   "seed": 0,
   "dir": "/workspace/scenarios/",
-  "roadnetFile": "roadnet_5X5.json",
-  "flowFile": "flow_5X5.json",
+  "roadnetFile": "roadnet_6X6.json",
+  "flowFile": "flow_6X6.json",
   "rlTrafficLight": true,
   "saveReplay": false
 }

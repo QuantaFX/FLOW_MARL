@@ -1,236 +1,439 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>FLOW: Canvas Command Center</title>
-    <style>
-        body {
-            background-color: #0f172a;
-            color: #f8fafc;
-            font-family: 'Segoe UI', sans-serif;
-            margin: 0;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-        h1 { color: #38bdf8; margin: 15px 0 5px 0; }
-        .status { color: #ef4444; font-weight: bold; margin-bottom: 20px; }
-        .status.connected { color: #22c55e; }
+<meta charset="UTF-8">
+<title>FLOW: Live Network View</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0f172a; }
+    #c { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    #c.dragging { cursor: grabbing; }
 
-        /* The physical rendering space */
-        canvas {
-            background-color: #1e293b;
-            border-radius: 8px;
-            box-shadow: 0 10px 40px rgba(0,0,0,0.6);
-            border: 2px solid #334155;
-        }
+    .panel {
+        position: fixed; color: #e2e8f0; font-family: 'Segoe UI', sans-serif;
+        background: rgba(15, 23, 42, 0.85); border: 1px solid #334155;
+        border-radius: 8px; padding: 10px 14px; backdrop-filter: blur(4px);
+    }
+    #hud { top: 12px; left: 12px; min-width: 230px; }
+    #hud h1 { margin: 0 0 4px 0; font-size: 15px; color: #38bdf8; letter-spacing: 1px; }
+    #status { font-weight: bold; font-size: 12px; color: #ef4444; }
+    #status.connected { color: #22c55e; }
+    #hud .row { font-size: 12px; margin-top: 4px; color: #94a3b8; }
+    #hud .row b { color: #e2e8f0; font-weight: 600; }
 
-        .dashboard { margin-top: 15px; font-size: 18px; display: flex; gap: 30px; }
-        .metric-box { background: #334155; padding: 10px 20px; border-radius: 6px; }
-    </style>
+    #legend { bottom: 12px; left: 12px; font-size: 11px; line-height: 1.7; color: #94a3b8; }
+    #legend .sw { display: inline-block; width: 14px; height: 5px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+
+    #controls { top: 12px; right: 12px; display: flex; gap: 8px; padding: 8px; }
+    #controls button {
+        padding: 8px 14px; background: #38bdf8; color: #0f172a; border: none;
+        font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 12px;
+    }
+    #controls button:hover { background: #7dd3fc; }
+    #hint { position: fixed; bottom: 12px; right: 12px; font-size: 11px; color: #64748b; font-family: 'Segoe UI', sans-serif; }
+</style>
 </head>
 <body>
+<canvas id="c"></canvas>
 
-    <h1>FLOW: Tactical Overview</h1>
-    <div id="status" class="status">Awaiting Telemetry...</div>
+<div id="hud" class="panel">
+    <h1>FLOW &middot; LIVE NETWORK</h1>
+    <div id="status">AWAITING TELEMETRY...</div>
+    <div class="row">Vehicles: <b id="mCars">0</b> &nbsp;|&nbsp; Stopped: <b id="mQueue">0</b></div>
+    <div class="row">Roads: <b id="mRoads">0</b> &nbsp;|&nbsp; Signals: <b id="mSignals">0</b></div>
+    <div class="row">Zoom: <b id="mZoom">100%</b> &nbsp;|&nbsp; <b id="mFps">0</b> fps</div>
+</div>
 
-    <canvas id="cityCanvas" width="800" height="800"></canvas>
+<div id="legend" class="panel">
+    <div><span class="sw" style="background:#46586f"></span>free lane</div>
+    <div><span class="sw" style="background:#7c6a2f"></span>queue 1-2</div>
+    <div><span class="sw" style="background:#b45309"></span>queue 3-7</div>
+    <div><span class="sw" style="background:#dc2626"></span>queue 8+</div>
+    <div><span class="sw" style="background:#22c55e"></span>approach green (current phase)</div>
+    <div><span class="sw" style="background:#7f1d1d"></span>approach red</div>
+    <div>&rsaquo; chevron = flow direction</div>
+</div>
 
-    <div class="dashboard">
-        <button id="addNodeBtn" style="padding: 10px 20px; background: #38bdf8; color: #0f172a; border: none; font-weight: bold; border-radius: 6px; cursor: pointer;">+ ADD NODE</button>
-        <div class="metric-box">Grid Queue: <span id="queue">0</span></div>
-        <div class="metric-box">Render FPS: <span id="fps">0</span></div>
-    </div>
+<div id="controls" class="panel">
+    <button id="fitBtn">FIT MAP</button>
+    <button id="addNodeBtn">+ ADD NODE</button>
+</div>
+<div id="hint">drag = pan &nbsp;·&nbsp; scroll = zoom &nbsp;·&nbsp; F = fit</div>
 
-    <script>
-        const canvas = document.getElementById('cityCanvas');
-        const ctx = canvas.getContext('2d');
-        const statusText = document.getElementById('status');
-        const queueText = document.getElementById('queue');
-        const fpsText = document.getElementById('fps');
+<script>
+"use strict";
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+// Static road layer (redrawn on camera/map change) + dynamic layer
+// (queue heat, turns, signals - redrawn on telemetry/camera change)
+const base = document.createElement('canvas');
+const bctx = base.getContext('2d');
+const dyn = document.createElement('canvas');
+const dctx = dyn.getContext('2d');
 
-        // Global state to hold the data coming from Python
-        let networkState = { lights: {}, queues: {} };
-        let totalQueue = 0;
+let W = 0, H = 0, DPR = 1;
+const cam = { x: 0, y: 0, s: 1 };   // world center (meters, y-up) + pixels per meter
+let fitS = 1;
 
-       // Canvas configurations
-        let gridSize = 4; // This will now change dynamically!
-        const spacing = 160;
-        let offsetX = 160;
-        let offsetY = 160;
+let map = null;          // {intersections, roads, links} from map_init
+let roadList = [];       // [{id, from, to, laneWidths, lanes: [laneId, ...]}]
+let laneGeom = new Map();// laneId -> {pts: [[x,y],...], seg: [cumlen...], total, width}
 
-        // --- WEBSOCKET CONNECTION ---
-        const ws = new WebSocket('ws://localhost:8765');
-        ws.onopen = () => {
-            statusText.textContent = "LINK ESTABLISHED";
-            statusText.className = "status connected";
-        };
-        ws.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            if (data.type === "state_update") {
-                // 1. Detect if the map expanded!
-                if (data.grid_size && data.grid_size !== gridSize) {
-                    gridSize = data.grid_size;
+let lights = {};         // intersectionId -> current phase index
+let laneQueues = {};     // laneId -> waiting count
+let carsNow = null, carsPrev = null, tNow = 0, tPrev = 0;
 
-                    // Auto-center the new larger map on the canvas
-                    offsetX = canvas.width / 2 - ((gridSize - 1) * spacing) / 2;
-                    offsetY = canvas.height / 2 - ((gridSize - 1) * spacing) / 2;
+let baseDirty = true;    // camera or map changed
+let dynDirty = true;     // telemetry or camera changed
+let connected = false;
+
+// ---------- world <-> screen (y is flipped: world y-up, screen y-down) ----------
+function w2s(px, py) { return [(px - cam.x) * cam.s + W / 2, -(py - cam.y) * cam.s + H / 2]; }
+function s2w(sx, sy) { return [(sx - W / 2) / cam.s + cam.x, -(sy - H / 2) / cam.s + cam.y]; }
+
+// ---------- geometry (mirrors C++ Road::initLanesPoints) ----------
+// lane i centerline = road centerline + ((cumWidth_i + width_i) / 2) * (u.y, -u.x)
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1]]; }
+function unit(a) { const l = Math.hypot(a[0], a[1]); return l > 1e-9 ? [a[0] / l, a[1] / l] : [0, 0]; }
+
+function offsetPolyline(pts, off) {
+    const out = new Array(pts.length);
+    for (let j = 0; j < pts.length; j++) {
+        let u;
+        if (j === 0) u = unit(sub(pts[1], pts[0]));
+        else if (j === pts.length - 1) u = unit(sub(pts[j], pts[j - 1]));
+        else {
+            const u1 = sub(pts[j + 1], pts[j]), u2 = sub(pts[j], pts[j - 1]);
+            u = unit([u1[0] + u2[0], u1[1] + u2[1]]);
+        }
+        out[j] = [pts[j][0] + u[1] * off, pts[j][1] - u[0] * off];
+    }
+    return out;
+}
+
+function trimRoad(pts, wFrom, wTo) {
+    const p = pts.map(q => [q[0], q[1]]);
+    if (wFrom > 0) {
+        const u = unit(sub(p[1], p[0]));
+        const d = Math.min(wFrom, Math.hypot(p[1][0]-p[0][0], p[1][1]-p[0][1]) * 0.9);
+        p[0] = [p[0][0] + u[0] * d, p[0][1] + u[1] * d];
+    }
+    if (wTo > 0) {
+        const n = p.length;
+        const u = unit(sub(p[n-1], p[n-2]));
+        const d = Math.min(wTo, Math.hypot(p[n-1][0]-p[n-2][0], p[n-1][1]-p[n-2][1]) * 0.9);
+        p[n-1] = [p[n-1][0] - u[0] * d, p[n-1][1] - u[1] * d];
+    }
+    return p;
+}
+
+function buildLane(pts, width) {
+    const seg = [0];
+    let total = 0;
+    for (let j = 1; j < pts.length; j++) {
+        total += Math.hypot(pts[j][0] - pts[j-1][0], pts[j][1] - pts[j-1][1]);
+        seg.push(total);
+    }
+    return { pts, seg, total, width };
+}
+
+// point + direction at arc length d along a lane
+function pointAt(g, d) {
+    if (d <= 0) { const u = unit(sub(g.pts[1], g.pts[0])); return [g.pts[0][0], g.pts[0][1], u[0], u[1]]; }
+    if (d >= g.total) { const n = g.pts.length; const u = unit(sub(g.pts[n-1], g.pts[n-2])); return [g.pts[n-1][0], g.pts[n-1][1], u[0], u[1]]; }
+    let lo = 0, hi = g.seg.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (g.seg[mid] <= d) lo = mid; else hi = mid; }
+    const t = (d - g.seg[lo]) / Math.max(1e-9, g.seg[hi] - g.seg[lo]);
+    const a = g.pts[lo], b = g.pts[hi];
+    const u = unit(sub(b, a));
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, u[0], u[1]];
+}
+
+function inView(x, y, pad) {
+    const [sx, sy] = w2s(x, y);
+    return sx > -pad && sx < W + pad && sy > -pad && sy < H + pad;
+}
+
+// ---------- build the scene from map_init ----------
+function onMapInit(data) {
+    map = data;
+    roadList = [];
+    laneGeom = new Map();
+    for (const id in data.roads) {
+        const road = data.roads[id];
+        const wFrom = data.intersections[road.from] ? data.intersections[road.from].width : 0;
+        const wTo = data.intersections[road.to] ? data.intersections[road.to].width : 0;
+        const pts = trimRoad(road.points, wFrom, wTo);
+        if (pts.length < 2) continue;
+        let dsum = 0;
+        const lanes = [];
+        for (let i = 0; i < road.laneWidths.length; i++) {
+            const w = road.laneWidths[i];
+            const lp = offsetPolyline(pts, dsum + w / 2);
+            const laneId = id + "_" + i;
+            laneGeom.set(laneId, buildLane(lp, w));
+            lanes.push(laneId);
+            dsum += w;
+        }
+        roadList.push({ id, from: road.from, to: road.to, lanes, widths: road.laneWidths });
+    }
+    document.getElementById('mRoads').textContent = roadList.length;
+    document.getElementById('mSignals').textContent = Object.keys(data.intersections).length;
+    fitView();
+    baseDirty = true;
+    dynDirty = true;
+}
+
+function fitView() {
+    if (!map) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const id in map.intersections) {
+        const p = map.intersections[id];
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+    if (!isFinite(minX)) return;
+    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+    fitS = Math.min(W / bw, H / bh) * 0.92;
+    cam.s = fitS;
+    cam.x = (minX + maxX) / 2;
+    cam.y = (minY + maxY) / 2;
+    baseDirty = true;
+    dynDirty = true;
+}
+
+function strokeLane(g, gctx, style, widthPx) {
+    gctx.strokeStyle = style;
+    gctx.lineWidth = widthPx;
+    gctx.beginPath();
+    const s0 = w2s(g.pts[0][0], g.pts[0][1]);
+    gctx.moveTo(s0[0], s0[1]);
+    for (let j = 1; j < g.pts.length; j++) {
+        const s = w2s(g.pts[j][0], g.pts[j][1]);
+        gctx.lineTo(s[0], s[1]);
+    }
+    gctx.stroke();
+}
+
+// ---------- static road layer (neutral lanes + direction chevrons) ----------
+function drawBase() {
+    bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    bctx.fillStyle = '#0f172a';
+    bctx.fillRect(0, 0, W, H);
+    bctx.lineCap = 'round';
+    bctx.lineJoin = 'round';
+
+    for (const road of roadList) {
+        for (const laneId of road.lanes) {
+            const g = laneGeom.get(laneId);
+            const pLast = g.pts[g.pts.length - 1];
+            // skip roads far outside the viewport (check both endpoints)
+            if (!inView(g.pts[0][0], g.pts[0][1], 200) && !inView(pLast[0], pLast[1], 200)) continue;
+            strokeLane(g, bctx, '#46586f', Math.max(g.width * cam.s * 0.85, 0.6));
+
+            // flow-direction chevron (only when the lane is long enough on screen)
+            if (g.total * cam.s > 70) {
+                const p = pointAt(g, g.total * 0.35);
+                const [sx, sy] = w2s(p[0], p[1]);
+                const ang = Math.atan2(-p[3], p[2]); // screen angle (y flip)
+                bctx.strokeStyle = 'rgba(226,232,240,0.30)';
+                bctx.lineWidth = 1.4;
+                bctx.beginPath();
+                bctx.moveTo(sx - 4 * Math.cos(ang - 0.5), sy - 4 * Math.sin(ang - 0.5));
+                bctx.lineTo(sx, sy);
+                bctx.lineTo(sx - 4 * Math.cos(ang + 0.5), sy - 4 * Math.sin(ang + 0.5));
+                bctx.stroke();
+            }
+        }
+    }
+    baseDirty = false;
+}
+
+// ---------- dynamic layer (queue heat, turn curves, signal state) ----------
+function qColor(q) {
+    if (q >= 8) return '#dc2626';
+    if (q >= 3) return '#b45309';
+    return '#7c6a2f';
+}
+
+function drawDyn() {
+    dctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    dctx.clearRect(0, 0, W, H);
+    dctx.lineCap = 'round';
+    dctx.lineJoin = 'round';
+
+    // 1. queue heat: only lanes that actually have waiting vehicles
+    for (const laneId in laneQueues) {
+        const q = laneQueues[laneId];
+        if (q < 1) continue;
+        const g = laneGeom.get(laneId);
+        if (!g) continue;
+        const pLast = g.pts[g.pts.length - 1];
+        if (!inView(g.pts[0][0], g.pts[0][1], 200) && !inView(pLast[0], pLast[1], 200)) continue;
+        strokeLane(g, dctx, qColor(q), Math.max(g.width * cam.s * 0.85, 0.6));
+    }
+
+    // 2. turn curves + signal state (only meaningful zoomed in)
+    if (cam.s >= 1.2) {
+        for (const iid in map.links) {
+            const inter = map.intersections[iid];
+            if (!inter) continue;
+            const [ix, iy] = w2s(inter.x, inter.y);
+            const pad = 250 / cam.s;
+            if (ix < -pad || ix > W + pad || iy < -pad || iy > H + pad) continue;
+
+            const phase = lights[iid];
+            const open = (phase !== undefined && inter.phases && inter.phases[phase])
+                ? new Set(inter.phases[phase]) : null;
+
+            for (const link of map.links[iid]) {
+                const on = open ? open.has(link.idx) : null;
+                dctx.strokeStyle = on === null ? 'rgba(100,116,139,0.35)'
+                                 : on ? 'rgba(34,197,94,0.85)' : 'rgba(127,29,29,0.75)';
+                dctx.lineWidth = Math.max(2.5, 0.25 * cam.s);
+                dctx.beginPath();
+                const s0 = w2s(link.points[0][0], link.points[0][1]);
+                dctx.moveTo(s0[0], s0[1]);
+                for (let j = 1; j < link.points.length; j++) {
+                    const s = w2s(link.points[j][0], link.points[j][1]);
+                    dctx.lineTo(s[0], s[1]);
                 }
-
-                // 2. Update Lights and Queues
-                networkState.lights = data.lights;
-                networkState.queues = data.lane_queues;
-                networkState.cars = data.cars;
-
-                totalQueue = 0;
-                for (let q of Object.values(data.lane_queues)) totalQueue += q;
-                queueText.textContent = totalQueue;
+                dctx.stroke();
             }
-        };
-        // --- COMMANDS TO PYTHON ---
-        document.getElementById('addNodeBtn').addEventListener('click', () => {
-            if (ws.readyState === WebSocket.OPEN) {
-                // Flash the button so the user knows it clicked
-                document.getElementById('addNodeBtn').textContent = "REBUILDING...";
-                document.getElementById('addNodeBtn').style.background = "#eab308";
 
-                // Send the command to Python
-                ws.send(JSON.stringify({ command: "add_node" }));
-
-                // Reset button visual after 2 seconds
-                setTimeout(() => {
-                    document.getElementById('addNodeBtn').textContent = "+ ADD NODE";
-                    document.getElementById('addNodeBtn').style.background = "#38bdf8";
-                }, 2000);
-            }
-        });
-
-        // --- RENDERING ENGINE ---
-        let lastFrameTime = performance.now();
-        let frameCount = 0;
-
-        function drawRoads() {
-            ctx.strokeStyle = '#475569';
-            ctx.lineWidth = 40; // Width of the roads
-
-            // Draw horizontal roads
-            for (let y = 0; y < gridSize; y++) {
-                ctx.beginPath();
-                ctx.moveTo(offsetX - 100, offsetY + y * spacing);
-                ctx.lineTo(offsetX + (gridSize - 1) * spacing + 100, offsetY + y * spacing);
-                ctx.stroke();
-            }
-            // Draw vertical roads
-            for (let x = 0; x < gridSize; x++) {
-                ctx.beginPath();
-                ctx.moveTo(offsetX + x * spacing, offsetY - 100);
-                ctx.lineTo(offsetX + x * spacing, offsetY + (gridSize - 1) * spacing + 100);
-                ctx.stroke();
+            // signal block + current phase label
+            const sz = Math.max(3, inter.width * cam.s * 0.5);
+            dctx.fillStyle = '#111827';
+            dctx.fillRect(ix - sz / 2, iy - sz / 2, sz, sz);
+            if (cam.s > 2.5 && phase !== undefined) {
+                dctx.fillStyle = '#4ade80';
+                dctx.font = 'bold 10px Segoe UI, sans-serif';
+                dctx.textAlign = 'center';
+                dctx.textBaseline = 'middle';
+                dctx.fillText('P' + phase, ix, iy - sz / 2 - 7);
             }
         }
+    }
+    dynDirty = false;
+}
 
-        function drawIntersections() {
-            for (let x = 0; x < gridSize; x++) {
-                for (let y = 0; y < gridSize; y++) {
-                    const intId = `intersection_${x + 1}_${y + 1}`;
-                    const posX = offsetX + x * spacing;
-                    const posY = offsetY + y * spacing;
-
-                    // Draw the asphalt intersection block
-                    ctx.fillStyle = '#0f172a';
-                    ctx.fillRect(posX - 25, posY - 25, 50, 50);
-
-                    // Grab the current AI phase for this intersection
-                    const phase = networkState.lights[intId];
-
-                    if (phase !== undefined) {
-                        // Draw Green Light Phase indicator
-                        ctx.fillStyle = '#22c55e';
-                        ctx.shadowColor = '#22c55e';
-                        ctx.shadowBlur = 10;
-                        ctx.font = "bold 16px Arial";
-                        ctx.textAlign = "center";
-                        ctx.textBaseline = "middle";
-                        ctx.fillText(`P${phase}`, posX, posY);
-                        ctx.shadowBlur = 0; // reset
-                    } else {
-                        ctx.fillStyle = '#64748b';
-                        ctx.fillRect(posX - 5, posY - 5, 10, 10);
-                    }
-                }
-            }
+function drawCars(alpha) {
+    if (!carsNow) return;
+    const size = cam.s > 6 ? 4 : 3;
+    ctx.fillStyle = '#f1f5f9';
+    for (const laneId in carsNow) {
+        const g = laneGeom.get(laneId);
+        if (!g) continue;
+        const ds = carsNow[laneId];
+        const prev = carsPrev ? carsPrev[laneId] : null;
+        for (let i = 0; i < ds.length; i++) {
+            let d = ds[i];
+            if (prev && i < prev.length) d = prev[i] + (ds[i] - prev[i]) * alpha;
+            const p = pointAt(g, d);
+            const [sx, sy] = w2s(p[0], p[1]);
+            if (sx < -5 || sx > W + 5 || sy < -5 || sy > H + 5) continue;
+            ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
         }
+    }
+}
 
-        function drawCars() {
-            if (!networkState.cars) return;
+// ---------- main loop ----------
+let lastFrame = performance.now(), fpsCount = 0, fpsShown = 0, fpsTimer = 0;
+function render(now) {
+    requestAnimationFrame(render);
 
-            // Bright red boxes for the cars
-            ctx.fillStyle = '#ef4444';
+    // interpolate cars between the two latest telemetry frames (server @2 Hz)
+    let alpha = 1;
+    if (carsPrev && tNow > tPrev) alpha = Math.min(1, (now - tPrev) / (tNow - tPrev));
 
-            for (const [laneId, distances] of Object.entries(networkState.cars)) {
-                // CityFlow lane formats look like "road_X_Y_Direction_LaneIndex"
-                const parts = laneId.split('_');
-                if (parts.length < 5) continue;
+    if (baseDirty) {
+        base.width = W * DPR; base.height = H * DPR;
+        drawBase();
+        dyn.width = W * DPR; dyn.height = H * DPR;
+    }
+    if (dynDirty) drawDyn();
 
-                const startX = parseInt(parts[1]);
-                const startY = parseInt(parts[2]);
-                const dir = parseInt(parts[3]);
-                const laneIdx = parseInt(parts[4]);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.drawImage(base, 0, 0, W, H);
+    ctx.drawImage(dyn, 0, 0, W, H);
+    drawCars(alpha);
 
-                // Find the base X/Y of the intersection this road starts from
-                let px = offsetX + (startX - 1) * spacing;
-                let py = offsetY + (startY - 1) * spacing;
+    fpsCount++; fpsTimer += now - lastFrame;
+    if (fpsTimer >= 1000) {
+        fpsShown = Math.round(fpsCount * 1000 / fpsTimer);
+        fpsCount = 0; fpsTimer = 0;
+        document.getElementById('mFps').textContent = fpsShown;
+        document.getElementById('mZoom').textContent = Math.round(cam.s / fitS * 100) + '%';
+    }
+    lastFrame = now;
+}
 
-                let dx = 0, dy = 0;
-                let laneOffsetX = 0, laneOffsetY = 0;
+// ---------- sizing ----------
+function resize() {
+    DPR = window.devicePixelRatio || 1;
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    baseDirty = true;
+    dynDirty = true;
+}
+window.addEventListener('resize', resize);
+resize();
 
-                // Offset the cars so they drive on the right side of the road
-                const offsetAmount = 5 + (laneIdx * 10);
+function cameraChanged() { baseDirty = true; dynDirty = true; }
 
-                if (dir === 0) { dx = 1; dy = 0; laneOffsetY = offsetAmount; }      // East
-                else if (dir === 1) { dx = 0; dy = 1; laneOffsetX = -offsetAmount; } // North (Canvas Down)
-                else if (dir === 2) { dx = -1; dy = 0; laneOffsetY = -offsetAmount; } // West
-                else if (dir === 3) { dx = 0; dy = -1; laneOffsetX = offsetAmount; }  // South (Canvas Up)
+// ---------- pan / zoom ----------
+let dragging = false, lastX = 0, lastY = 0;
+canvas.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.classList.add('dragging'); });
+window.addEventListener('mouseup', () => { dragging = false; canvas.classList.remove('dragging'); });
+window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    cam.x -= (e.clientX - lastX) / cam.s;
+    cam.y += (e.clientY - lastY) / cam.s;
+    lastX = e.clientX; lastY = e.clientY;
+    cameraChanged();
+});
+canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [wx, wy] = s2w(e.clientX, e.clientY);
+    const f = Math.pow(1.0015, -e.deltaY);
+    cam.s = Math.min(60, Math.max(fitS * 0.35, cam.s * f));
+    cam.x = wx - (e.clientX - W / 2) / cam.s;
+    cam.y = wy + (e.clientY - H / 2) / cam.s;
+    cameraChanged();
+}, { passive: false });
+window.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fitView(); });
+document.getElementById('fitBtn').addEventListener('click', fitView);
+document.getElementById('addNodeBtn').addEventListener('click', () => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ command: 'add_node' }));
+});
 
-                // Scale CityFlow physical distance (300 meters) to Canvas pixels (160 px)
-                const pixelPerMeter = spacing / 300;
+// ---------- websocket ----------
+const ws = new WebSocket('ws://' + (location.hostname || 'localhost') + ':8765');
+const statusEl = document.getElementById('status');
+ws.onopen = () => { connected = true; statusEl.textContent = 'LINK ESTABLISHED'; statusEl.className = 'connected'; };
+ws.onclose = () => { connected = false; statusEl.textContent = 'LINK LOST - RECONNECTING...'; statusEl.className = ''; setTimeout(() => location.reload(), 2500); };
+ws.onerror = () => { connected = false; statusEl.textContent = 'LINK ERROR - IS server.py RUNNING?'; statusEl.className = ''; };
+ws.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    if (data.type === 'map_init') {
+        onMapInit(data);
+        return;
+    }
+    if (data.type === 'state_update') {
+        lights = data.lights || {};
+        laneQueues = data.lane_queues || {};
+        carsPrev = carsNow; tPrev = tNow;
+        carsNow = data.cars || null; tNow = performance.now();
+        let q = 0, c = 0;
+        for (const k in laneQueues) q += laneQueues[k];
+        if (carsNow) for (const k in carsNow) c += carsNow[k].length;
+        document.getElementById('mQueue').textContent = q;
+        document.getElementById('mCars').textContent = c;
+        dynDirty = true;
+    }
+};
 
-                for (let dist of distances) {
-                    // Calculate exact pixel coordinate
-                    const carX = px + (dx * (dist * pixelPerMeter)) + laneOffsetX;
-                    const carY = py + (dy * (dist * pixelPerMeter)) + laneOffsetY;
-
-                    // Draw the car (a 6x6 box)
-                    ctx.fillRect(carX - 3, carY - 3, 6, 6);
-                }
-            }
-        }
-
-
-        function renderLoop() {
-            // 1. Clear the screen every frame
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            // 2. Draw the physical environment
-            drawRoads();
-            drawIntersections();
-            drawCars();
-
-            // 3. Calculate FPS
-            const now = performance.now();
-            frameCount++;
-            if (now - lastFrameTime >= 1000) {
-                fpsText.textContent = frameCount;
-                frameCount = 0;
-                lastFrameTime = now;
-            }
-
-            // 4. Request the next frame from the browser
-            requestAnimationFrame(renderLoop);
-        }
-
-        // Start the engine
-        requestAnimationFrame(renderLoop);
-    </script>
+requestAnimationFrame(render);
+</script>
 </body>
 </html>
